@@ -1,0 +1,157 @@
+---
+title: "Assignment 2"
+author: "Fatima Tijjani Abubakar"
+date: "4/06/2026"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: united
+    highlight: pygments
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Part 1
+
+### Question 1
+#### The count matrix (`pigmi_count_table.txt`) and sample metadata (`pigmi_sample_table.txt`) were imported into R using the `fread()` function. The first column of the count matrix was specified as row names because it contains Ensembl gene identifiers using ``data.frame()``. After importing the data, the dimensions and first few rows of each dataset were inspected using the `dim()` and `head()` functions to verify that the files had been read correctly. A factor variable called group was created from Site column of the sample metadata. This variable assigns each sample to its experimental condition(Ischemia and Control) and is later used for differential analysis.The count matrix contained RNA-seq read counts for genes across multiple samples, while the sample table contained information about sample names and experimental groups (Control and Ischemia). Inspection of the datasets confirmed that the data were successfully imported and were ready for pre-processing and statistical analysis.
+
+
+```{r Q1 code}
+# Data Import and Pre-Processing
+#Import count data
+library("data.table")
+counts <- fread("pigmi_count_table.txt")
+counts <- data.frame(counts, row.names = 1) # Gene IDs as row names
+dim(counts)
+colnames(counts)
+head(counts) #inspect first few rows
+
+#Define sample group
+samples <- fread("pigmi_sample_table.txt")
+samples <-data.frame(samples, row.names = 1)# Gene IDs as row names
+head(samples)
+group <- factor(samples$Site)
+colnames(counts) <- samples$Sample
+rownames(samples)<- samples$Sample
+```
+
+### Question 2
+####Prior to statistical analysis, lowly expressed genes were removed from the dataset. Genes with a mean log2 counts-per-million (log2 CPM) value less than or equal to 1 were filtered out, while genes with mean log2 CPM greater than 1 were retained for downstream analysis. This filtering step reduces noise from genes with very low expression and improves the reliability of differential expression analysis.To assess the distribution of the filtered data, a DESeq2 dataset was created and a variance stabilizing transformation (VST) was applied to the count data. The transformed counts were visualized using a histogram, allowing the overall distribution of gene expression values to be inspected after filtering.The filtered count matrix was then converted into a DGEList object, which is the data structure used by edgeR to store RNA-seq count data and associated sample information. Normalization factors were subsequently calculated using the `calcNormFactors()` function. This function computes scaling factors for the library sizes using the TMM (Trimmed Mean of M-values) method, thereby accounting for differences in sequencing depth and RNA composition between samples and making expression levels more comparable across samples.A design matrix was constructed using the sample group variable (`Site`), which contains the Control and Ischemia groups. The design matrix defines the experimental design and specifies the comparison that will be performed during differential expression analysis. The resulting design matrix is shown below.Before fitting the model, gene-wise dispersion parameters were estimated using the `estimateDisp()` function. These dispersion estimates capture the biological and technical variability present in RNA-seq count data and are required for accurate statistical modelling. A  generalized linear model (GLM) was then fitted using the `glmQLFit()` function. This approach incorporates the estimated dispersions and applies empirical Bayes moderation to improve the stability of variance estimates across genes. Both functions were run with `robust = TRUE`, making the estimation procedure less sensitive outliers.
+
+
+
+```{r Q2 code}
+#filtering low counts
+library(edgeR)  # For RNA-seq differential expression analysis
+meanlog2cpm <- rowMeans(log2(cpm(counts) +1)) 
+sum(meanlog2cpm <= 1)
+counts <- counts[meanlog2cpm > 1, ]
+dim(counts)
+#checking distribution
+library(DESeq2)
+dds <-  DESeqDataSetFromMatrix(countData = counts,
+                              colData = samples,
+                              design = ~Site
+                              )
+normsCounts <- vst(dds)
+hist(assay(normsCounts), main = "PIGMI")
+#preparing  count data for statistical anaysis
+dge <- DGEList(counts)
+#calculating normalization factors
+dge <- calcNormFactors(dge)
+#DEfining design matrix
+designDF <- data.frame(Site= samples$Site)
+designDF
+design <- model.matrix(~0 + Site, data = designDF)
+design
+#Fitting GLM
+dge <- estimateDisp(dge, design, robust = TRUE)
+fit <- glmQLFit(dge, design, robust = TRUE)
+fit
+```
+
+### Question 3
+####A contrast matrix was defined using the `makeContrasts()` function to specify the comparison of interest between the Ischemia and Control groups. The Ischemia coefficient was placed first and the Control coefficient was subtracted, making the Control group the baseline for the calculation of log2 fold changes. Consequently, positive log2 fold change values indicate genes that are upregulated in the Ischemia group, whereas negative values indicate genes that are downregulated relative to the Control group.Statistical testing was performed using the quasi-likelihood F-test implemented in the `glmQLFTest()` function. This test evaluates whether gene expression differs significantly between the two groups based on the fitted generalized linear model. The results were extracted using the `topTags()` function, with the number of reported genes set to the total number of genes in the dataset to obtain results for all genes.To identify differentially expressed genes (DEGs), the results were filtered using an absolute log2 fold change threshold of 2 and a false discovery rate (FDR) threshold of 0.05. The FDR threshold controls for multiple testing, while the log2 fold change threshold ensures that only genes with substantial expression differences are retained. The top 10 genes ranked by statistical significance are presented in the table below, and the total number of DEGs identified is reported in the results.
+
+
+
+
+```{r Q3 code}
+#Define contrast matrix
+contrastMat <- makeContrasts(IshcemaiVsControl =  SiteIschemia - SiteControl,
+levels = design)
+contrastMat
+#Statistical testing
+qlfRes <- glmQLFTest(fit, contrast = contrastMat)
+topRes <- topTags(qlfRes, n = nrow(fit$counts))
+topRes <- subset(topRes$table, abs(logFC) > 2 & FDR < 0.05)
+print(head(topRes))
+print(nrow(topRes))
+head(topRes, 10)
+```
+
+## Part 2
+
+### Question 4
+####Before performing over-representation analysis (ORA), the Ensembl gene identifiers of the significant differentially expressed genes were mapped to Entrez Gene IDs using the BioMart database from Ensembl. The `useMart()` and `getBM()` functions from the biomaRt package were used to retrieve the corresponding Entrez IDs for pig genes (`Sus scrofa`).After the mapping step, the resulting Entrez IDs were inspected for missing values and duplicated identifiers. Genes without an associated Entrez ID were removed because they cannot be used in downstream enrichment analysis. This quality-control step ensured that only valid and unique gene identifiers were included in the ORA.The filtered list of Entrez IDs was subsequently used as input for Reactome pathway enrichment analysis. Over-representation analysis was performed using the `enrichPathway()` function from the ReactomePA package with the organism parameter set to `"pig"`. The analysis identifies biological pathways that contain a significantly higher number of differentially expressed genes than would be expected by chance, thereby highlighting biological processes associated with myocardial ischemia.
+
+
+
+```{r Q4 code}
+library(biomaRt)
+mart <- useMart(biomart = "ensembl", dataset = "sscrofa_gene_ensembl")
+ids <- getBM(
+  mart = mart,
+  filters = "ensembl_gene_id",
+  values = rownames(topRes),
+  attributes = c("ensembl_gene_id", "entrezgene_id"))
+topRes$Entrez <- ids[match(rownames(topRes), ids$ensembl_gene_id), "entrezgene_id"]
+duplicated<-topRes$Entrez[duplicated(topRes$Entrez)]
+paste0("Number of duplicated values (NA and duplicated topRes$Entrez)
+       = ",length(duplicated))
+NAs<-duplicated[is.na(duplicated)] # check for NA values
+paste0("Number of NAs = ",length(NAs))
+duplicated_TopResEntrez<-duplicated[!is.na(duplicated)] #checkfordupIDs
+paste0("Number of duplicated topRes = ",
+       length(duplicated_TopResEntrez))
+#removing Nas
+topRes <- topRes[!is.na(topRes$Entrez), ]
+sum(is.na(topRes$Entrez))
+nrow(topRes)
+#enrichment analysis for ORA
+library(org.Ss.eg.db)
+library(ReactomePA)
+library(ggplot2)
+ora<-enrichPathway(gene=topRes$Entrez,
+                   organism = "pig",
+                   pvalueCutoff=0.05, readable=T)
+head(ora@result[,c(2,3,6)])
+
+```
+
+### Question 5
+####The ORA results were visualized using a dot plot generated with the dotplot() function from ReactomePA. Each dot represents an enriched Reactome pathway identified from the list of differentially expressed genes.The y-axis shows the names of the enriched pathways, while the x-axis displays the GeneRatio, which represents the proportion of genes from the input gene list that are associated with a particular pathway. Larger GeneRatio values indicate that a greater proportion of the differentially expressed genes are involved in that pathway.The size of each dot represents the number of genes associated with the pathway (Count), while the colour represents the adjusted p-value (p.adjust). Lower adjusted p-values indicate more statistically significant pathway enrichment.
+####The cnetplot visualizes the relationships between enriched Reactome pathways and the genes associated with them. Pathways are represented by larger nodes, while genes are represented by smaller nodes. Edges connect genes to the pathways in which they are involved. Genes connected to multiple pathways may play roles in several biological processes, whereas pathways connected to many genes are supported by a larger number of differentially expressed genes. The plot provides an overview of how genes contribute to the enriched pathways and highlights shared genes between pathways.To improve the readability of the network plot, the showCategory = 5 parameter was used to display only the five most significantly enriched Reactome pathways. Restricting the visualization to the top pathways reduces clutter and makes the relationships between pathways and genes easier to interpret in the HTML report.
+
+
+```{r Q5 code}
+#visualization of ORA Analysis
+dotplot(ora,x="GeneRatio")+
+  ggtitle("Dotplot ORA with genes in topRes$Entrez")+
+  theme(plot.title = element_text(color="black", size=14,
+                                  face="bold.italic"))
+
+#Second visualization for ORA analysis
+cnetplot(ora, showCategory = 5)+
+   ggtitle("Network plot of top 5 enriched Reactome pathways")+
+  theme(plot.title = element_text(size = 16,face = "bold"))
+```
+
+### Question 6
+####The over-representation analysis identified several significantly enriched Reactome pathways related to extracellular matrix organization, collagen formation, collagen biosynthesis, collagen chain trimerization, and elastic fibre formation. These pathways are closely associated with fibrosis and tissue remodeling following myocardial infarction.The findings are consistent with the study by Correia et al., which reported that the infarcted zone showed activation of pathways related to fibrosis, inflammation, apoptosis, and hypertrophy. The authors further observed that cardiomyocytes in the infarcted region were replaced by collagen, extracellular matrix proteins, and fibroblasts, indicating extensive scar formation and remodeling of the damaged cardiac tissue.Several genes contributing to the enriched pathways in this analysis, including TGFB3, LOX, LOXL1, LOXL3, COL12A1, COL14A1, and COL5A2, are known to participate in extracellular matrix remodeling and collagen organization. The enrichment of these genes supports the biological processes described by Correia et al. and suggests active fibrotic remodeling in response to myocardial injury.Overall, the ORA results are in strong agreement with the disease mechanisms reported in the paper. Both analyses indicate that extracellular matrix remodeling and fibrosis are major biological responses following myocardial infarction and contribute to the structural changes that occur during heart failure progression. 
+
+

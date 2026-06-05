@@ -1,0 +1,11 @@
+ID	Sample	Site
+P9804_124	Control.a	Control
+P9804_125	Control.b	Control
+P9804_126	Control.c	Control
+P9804_103	Ischemia.a	Ischemia
+P9804_107	Ischemia.b	Ischemia
+P9804_111	Ischemia.c	Ischemia
+P9804_115	Ischemia.d	Ischemia
+P9804_119	Ischemia.e	Ischemia
+P9804_123	Ischemia.f	Ischemia
+P9804_131	Ischemia.g	Ischemia
